@@ -21,7 +21,7 @@ async function refresh(){
   } catch { toast('Offline: showing earlier listings'); return; }
   const h = location.hash || '#/';
   if (h==='#/') { if ($('#results')) results(); }
-  else if (h!=='#/post' && h!=='#/login') route();
+  else if (h!=='#/post' && h!=='#/login' && !h.startsWith('#/edit/')) route();
 }
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money = n => n >= 1e7 ? `₹${+(n/1e7).toFixed(2)} Cr` : n >= 1e5 ? `₹${+(n/1e5).toFixed(2)} L` : '₹' + n.toLocaleString('en-IN');
@@ -76,7 +76,7 @@ function detail(p){
     <label>Years<input id="years" type="number" value="20" min="1" max="30"></label><div class="price" id="emi"></div></div>` : ''}
   <div class="box"><b>Contact ${esc(p.owner)}</b><div class="actions"><a class="btn primary" href="tel:${esc(p.phone)}">Call</a><a class="btn" href="sms:${esc(p.phone)}">Message</a></div></div>
   ${p.hidden ? '<div class="box">This listing was reported and is hidden from others.</div>' : ''}
-  ${own ? '<button class="wide" id="del">Delete my listing</button>' : ''}
+  ${own ? `<div class="actions"><a class="btn primary" href="#/edit/${p.id}">Edit</a><button id="del">Delete</button></div>` : ''}
   ${online && !own ? (reported.includes(userId()+p.id) ? '<p class="mute">You reported this listing.</p>'
     : loggedIn() ? `<div class="box"><label>Report this listing<select id="reason">${options(same(['Fake or scam','Wrong details','Already rented or sold','Offensive','Other']),'','Choose a reason')}</select></label><button class="wide" id="report">Send report</button></div>`
     : '<button class="wide" id="report">Log in to report this listing</button>') : ''}`;
@@ -131,7 +131,7 @@ function loginPage(){
     toast('Logged in'); location.hash = afterLogin; afterLogin = '#/'; refresh();
   };
 }
-function post(){
+function post(old){
   if (!loggedIn()) { view.innerHTML = '<div class="box">Log in to post a property.</div><button class="primary wide" id="go">Log in or create account</button>';
     $('#go').onclick = () => { afterLogin = '#/post'; location.hash = '#/login'; }; return; }
   view.innerHTML = `<form id="form">
@@ -148,8 +148,12 @@ function post(){
   <label>Photo (optional)<input id="photo" type="file" accept="image/*"></label>
   <img id="preview" class="pic" alt="" hidden>
   <p class="mute">${online ? 'Your name, phone number and photo will be visible to everyone using the app.' : 'Listings stay on this device only.'}</p>
-  <button class="primary wide">Post property</button></form>`;
-  let photo = '';
+  <button class="primary wide">${old ? 'Save changes' : 'Post property'}</button></form>`;
+  let photo = old?.photo || '';
+  if (old) {
+    for (const k of ['deal','type','area','bhk','price','sqft','furnish','about','owner','phone']) $('#form').elements[k].value = old[k];
+    if (photo) { $('#preview').src = photo; $('#preview').hidden = false; }
+  }
   $('#photo').onchange = e => {
     const file = e.target.files[0]; if (!file) return;
     const img = new Image(), url = URL.createObjectURL(file);
@@ -166,9 +170,22 @@ function post(){
   $('#form').onsubmit = async e => {
     e.preventDefault();
     const d = Object.fromEntries(new FormData(e.target));
-    const p = {...d, id:'m'+Date.now(), bhk:+d.bhk, price:+d.price, sqft:+d.sqft, photo};
+    const p = {...d, id:old ? old.id : 'm'+Date.now(), bhk:+d.bhk, price:+d.price, sqft:+d.sqft, photo};
     if (p.type==='Plot') p.bhk = 0;
     let id = p.id;
+    if (old) {
+      const button = e.target.querySelector('button'); button.disabled = true;
+      const {id:_, ...changes} = p;
+      if (online) {
+        try { const row = await api.update(old.id, changes); remote = remote.map(x=>x.id===row.id ? row : x); store('cache',remote); }
+        catch (err) { toast(err.status ? 'Could not save. Try logging in again.' : 'Could not save. Check your internet.'); button.disabled = false; return; }
+      } else {
+        const next = mine.map(x=>x.id===old.id ? p : x);
+        if (!store('mine',next)) { button.disabled = false; return; }
+        mine = next;
+      }
+      toast('Changes saved'); location.replace('#/p/'+old.id); return;
+    }
     if (online) {
       const button = e.target.querySelector('button'); button.disabled = true;
       const {id:_, ...row} = p;
@@ -186,10 +203,11 @@ function savedPage(){
 }
 function route(){
   const h = location.hash || '#/', p = h.startsWith('#/p/') && all().find(x=>x.id===h.slice(4));
-  if (p) detail(p); else if (h==='#/saved') savedPage(); else if (h==='#/post') post(); else if (h==='#/login') loginPage(); else search();
-  $('#title').textContent = p ? 'Details' : h==='#/saved' ? 'Saved' : h==='#/post' ? 'Post property' : h==='#/login' ? 'Account' : 'Nivaas · Hyderabad';
-  $('#back').hidden = !p;
-  document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on', !p && a.getAttribute('href')===h));
+  const edit = h.startsWith('#/edit/') && all().find(x=>x.id===h.slice(7) && isMine(x) && loggedIn());
+  if (edit) post(edit); else if (p) detail(p); else if (h==='#/saved') savedPage(); else if (h==='#/post') post(); else if (h==='#/login') loginPage(); else search();
+  $('#title').textContent = edit ? 'Edit listing' : p ? 'Details' : h==='#/saved' ? 'Saved' : h==='#/post' ? 'Post property' : h==='#/login' ? 'Account' : 'Nivaas · Hyderabad';
+  $('#back').hidden = !p && !edit;
+  document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on', !p && !edit && a.getAttribute('href')===h));
   scrollTo(0,0);
 }
 view.addEventListener('click', e => {

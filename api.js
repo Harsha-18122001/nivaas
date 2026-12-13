@@ -58,6 +58,12 @@ const api = {
     const rows = await request('/rest/v1/listings', {method:'POST', body:listing, token:s.access_token, headers:{Prefer:'return=representation'}});
     return rows[0];
   },
+  async update(id, changes) {
+    const s = await session();
+    const rows = await request('/rest/v1/listings?id=eq.' + encodeURIComponent(id), {method:'PATCH', body:changes, token:s.access_token, headers:{Prefer:'return=representation'}});
+    if (!rows.length) throw new Error('Not your listing');
+    return rows[0];
+  },
   async remove(id) {
     const s = await session();
     const rows = await request('/rest/v1/listings?id=eq.' + encodeURIComponent(id), {method:'DELETE', token:s.access_token, headers:{Prefer:'return=representation'}});

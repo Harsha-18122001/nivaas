@@ -32,5 +32,5 @@ label{display:block;margin:10px 0;font-weight:600}
 label input,label select,label textarea{font-weight:400;margin-top:4px}
 .actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
 .wide{width:100%}
-#toast{position:fixed;bottom:76px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:20px;opacity:0;pointer-events:none;transition:opacity .2s;white-space:nowrap}
+#toast{position:fixed;bottom:76px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:20px;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90vw;width:max-content;text-align:center}
 #toast.show{opacity:1}

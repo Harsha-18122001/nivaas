@@ -10,6 +10,9 @@ let remote = online ? load('cache', []) : [];
 // Online: shared listings. Offline mode: this device's listings.
 const all = () => [...(online ? remote : mine)];
 const isMine = p => online ? p.user_id === userId() : mine.includes(p);
+const loggedIn = () => !online || !!userId();
+let afterLogin = '#/';
+let reported = load('reported', []);
 async function refresh(){
   if (!online) return;
   try {
@@ -18,7 +21,7 @@ async function refresh(){
   } catch { toast('Offline: showing earlier listings'); return; }
   const h = location.hash || '#/';
   if (h==='#/') { if ($('#results')) results(); }
-  else if (h!=='#/post') route();
+  else if (h!=='#/post' && h!=='#/login') route();
 }
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money = n => n >= 1e7 ? `₹${+(n/1e7).toFixed(2)} Cr` : n >= 1e5 ? `₹${+(n/1e5).toFixed(2)} L` : '₹' + n.toLocaleString('en-IN');
@@ -72,7 +75,23 @@ function detail(p){
     <label>Interest (% a year)<input id="rate" type="number" value="8.5" step="0.1" min="0"></label>
     <label>Years<input id="years" type="number" value="20" min="1" max="30"></label><div class="price" id="emi"></div></div>` : ''}
   <div class="box"><b>Contact ${esc(p.owner)}</b><div class="actions"><a class="btn primary" href="tel:${esc(p.phone)}">Call</a><a class="btn" href="sms:${esc(p.phone)}">Message</a></div></div>
-  ${own ? '<button class="wide" id="del">Delete my listing</button>' : ''}`;
+  ${p.hidden ? '<div class="box">This listing was reported and is hidden from others.</div>' : ''}
+  ${own ? '<button class="wide" id="del">Delete my listing</button>' : ''}
+  ${online && !own ? (reported.includes(userId()+p.id) ? '<p class="mute">You reported this listing.</p>'
+    : loggedIn() ? `<div class="box"><label>Report this listing<select id="reason">${options(same(['Fake or scam','Wrong details','Already rented or sold','Offensive','Other']),'','Choose a reason')}</select></label><button class="wide" id="report">Send report</button></div>`
+    : '<button class="wide" id="report">Log in to report this listing</button>') : ''}`;
+  if ($('#report')) $('#report').onclick = async () => {
+    if (!loggedIn()) { afterLogin = location.hash; location.hash = '#/login'; return; }
+    const reason = $('#reason').value;
+    if (!reason) return toast('Choose a reason');
+    $('#report').disabled = true;
+    try { await api.report(p.id, reason); }
+    catch (e) {
+      if (e.code !== '23505') { toast(e.message); $('#report').disabled = false; return; } // 23505: already reported
+    }
+    reported = [...reported, userId()+p.id]; store('reported', reported);
+    toast('Report sent'); detail(p); refresh();
+  };
   if (p.deal==='sale') {
     const calc = () => {
       const loan = p.price*(1-Math.min(100,Math.max(0,+$('#down').value))/100), r = +$('#rate').value/1200, n = +$('#years').value*12;
@@ -92,7 +111,29 @@ function detail(p){
     store('mine',mine); store('saved',saved); toast('Listing deleted'); location.hash='#/';
   };
 }
+function loginPage(){
+  if (userId()) {
+    view.innerHTML = `<div class="box">Logged in as <b>${esc(userEmail())}</b></div><button class="wide" id="out">Log out</button>`;
+    $('#out').onclick = () => { api.logOut(); remote = remote.filter(p=>!p.hidden); store('cache',remote); toast('Logged out'); route(); };
+    return;
+  }
+  view.innerHTML = `<form id="auth">
+  <label>Email<input name="email" type="email" autocomplete="username" required></label>
+  <label>Password (at least 8 characters)<input name="password" type="password" autocomplete="current-password" minlength="8" required></label>
+  <div class="actions"><button class="primary" value="login">Log in</button><button value="signup">Create account</button></div>
+  <p class="mute">There is no password reset yet, so keep your password safe.</p></form>`;
+  $('#auth').onsubmit = async e => {
+    e.preventDefault();
+    const {email, password} = Object.fromEntries(new FormData(e.target));
+    const buttons = e.target.querySelectorAll('button'); buttons.forEach(b=>b.disabled=true);
+    try { await (e.submitter?.value==='signup' ? api.signUp : api.logIn)(email, password); }
+    catch (err) { toast(err.message); buttons.forEach(b=>b.disabled=false); return; }
+    toast('Logged in'); location.hash = afterLogin; afterLogin = '#/'; refresh();
+  };
+}
 function post(){
+  if (!loggedIn()) { view.innerHTML = '<div class="box">Log in to post a property.</div><button class="primary wide" id="go">Log in or create account</button>';
+    $('#go').onclick = () => { afterLogin = '#/post'; location.hash = '#/login'; }; return; }
   view.innerHTML = `<form id="form">
   <label>I want to<select name="deal">${options([['rent','Rent out'],['sale','Sell']])}</select></label>
   <label>Property type<select name="type">${options(same(TYPES))}</select></label>
@@ -132,7 +173,7 @@ function post(){
       const button = e.target.querySelector('button'); button.disabled = true;
       const {id:_, ...row} = p;
       try { const added = await api.add(row); remote = [added,...remote]; id = added.id; }
-      catch { toast('Could not post. Check your internet.'); button.disabled = false; return; }
+      catch (e) { toast(e.status ? 'Could not post. Try logging in again.' : 'Could not post. Check your internet.'); button.disabled = false; return; }
     } else {
       if (!store('mine',[p,...mine])) return;
       mine = [p,...mine];
@@ -145,8 +186,8 @@ function savedPage(){
 }
 function route(){
   const h = location.hash || '#/', p = h.startsWith('#/p/') && all().find(x=>x.id===h.slice(4));
-  if (p) detail(p); else if (h==='#/saved') savedPage(); else if (h==='#/post') post(); else search();
-  $('#title').textContent = p ? 'Details' : h==='#/saved' ? 'Saved' : h==='#/post' ? 'Post property' : 'Nivaas · Hyderabad';
+  if (p) detail(p); else if (h==='#/saved') savedPage(); else if (h==='#/post') post(); else if (h==='#/login') loginPage(); else search();
+  $('#title').textContent = p ? 'Details' : h==='#/saved' ? 'Saved' : h==='#/post' ? 'Post property' : h==='#/login' ? 'Account' : 'Nivaas · Hyderabad';
   $('#back').hidden = !p;
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on', !p && a.getAttribute('href')===h));
   scrollTo(0,0);
